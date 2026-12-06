@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.5](https://github.com/megageek/nutripoints-homeassistant/compare/v0.5.4...v0.5.5) (2026-12-06)
+
+
+### Bug Fixes
+
+* **api:** reconnect after a silent SSE stream ([3b1f6d4](https://github.com/megageek/nutripoints-homeassistant/commit/3b1f6d46782f35980f99bc744abad3a0e6965eca))
+* **api:** recover from transient connection failures ([aeac8ec](https://github.com/megageek/nutripoints-homeassistant/commit/aeac8ec1f49857bad1f3c45ff2ec0335cd9bd298))
+
 ## [0.5.4](https://github.com/megageek/nutripoints-homeassistant/compare/v0.5.3...v0.5.4) (2026-09-14)
 
 
