@@ -34,6 +34,8 @@ from custom_components.nutri_points.const import (
     api_contract_generation,
 )
 
+SSE_READ_TIMEOUT_SECONDS = 45
+
 
 class NutriPointsApiError(Exception):
     """Base error for Nutri Points API failures."""
@@ -332,7 +334,7 @@ class NutriPointsApiClient:
                 url,
                 headers=headers,
                 ssl=self._verify_ssl,
-                timeout=None,
+                timeout=ClientTimeout(total=None, sock_read=SSE_READ_TIMEOUT_SECONDS),
             ) as response:
                 if response.status == 401:
                     raise NutriPointsAuthError("Authentication failed with the provided API key.")
@@ -383,6 +385,8 @@ class NutriPointsApiClient:
                 "TLS verification failed while connecting to Nutri Points. Check the server certificate "
                 "or disable TLS verification if appropriate."
             ) from exc
+        except TimeoutError as exc:
+            raise NutriPointsApiError("Nutri Points SSE stream read timed out.") from exc
         except ClientResponseError as exc:
             raise NutriPointsApiError(f"Nutri Points API request failed: {exc.status} {exc.message}") from exc
         except ClientConnectorError as exc:

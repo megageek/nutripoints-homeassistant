@@ -4,10 +4,47 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
-from custom_components.nutri_points.api import NutriPointsApiError, NutriPointsIdentityMismatchError
+import pytest
+
+from custom_components.nutri_points.api import (
+    NutriPointsApiClient,
+    NutriPointsApiError,
+    NutriPointsIdentityMismatchError,
+)
 from custom_components.nutri_points.coordinator import NutriPointsEventStreamListener
+
+
+async def test_sse_socket_timeout_is_a_reconnectable_error() -> None:
+    """Ignore heartbeat comments and close the response after read inactivity."""
+
+    async def lines():
+        yield b": keepalive\n"
+        yield b"\n"
+        yield b"event: readiness_changed\n"
+        yield b"data: {}\n"
+        yield b"\n"
+        raise TimeoutError
+
+    session = MagicMock()
+    context = session.request.return_value
+    response = MagicMock()
+    context.__aenter__.return_value = response
+    response.status = 200
+    response.content = lines()
+    client = NutriPointsApiClient(session=session, base_url="http://nutri.local", api_key="test")
+
+    stream = client.async_stream_home_assistant_events(last_event_id=42)
+    assert await anext(stream) == (None, "readiness_changed", {})
+    with pytest.raises(NutriPointsApiError, match="SSE stream read timed out"):
+        await anext(stream)
+
+    options = session.request.call_args.kwargs
+    assert options["timeout"].sock_read == 45
+    assert options["timeout"].total is None
+    assert options["headers"]["Last-Event-ID"] == "42"
+    context.__aexit__.assert_awaited_once()
 
 
 class FakeCoordinator:
@@ -84,7 +121,10 @@ async def test_stream_records_api_failure_before_reconnect(monkeypatch) -> None:
         async def async_stream_home_assistant_events(self, *, on_connect=None, last_event_id=None):
             self.calls += 1
             if self.calls == 1:
-                raise NutriPointsApiError("temporary")
+                await on_connect()
+                yield "42", "unknown", {}
+                raise NutriPointsApiError("Nutri Points SSE stream read timed out.")
+            assert last_event_id == 42
             await on_connect()
             refreshed.set()
             if False:
@@ -100,8 +140,8 @@ async def test_stream_records_api_failure_before_reconnect(monkeypatch) -> None:
     await asyncio.wait_for(refreshed.wait(), timeout=1)
     await listener.stop()
 
-    assert coordinator.failures == ["temporary"]
-    assert coordinator.connected == 1
+    assert coordinator.failures == ["Nutri Points SSE stream read timed out."]
+    assert coordinator.connected == 2
 
 
 async def test_stream_stops_on_server_identity_mismatch() -> None:
