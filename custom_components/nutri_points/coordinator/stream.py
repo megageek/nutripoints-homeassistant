@@ -121,6 +121,27 @@ class NutriPointsEventStreamListener:
         except Exception as exc:  # pragma: no cover - coordinator refresh safety
             self._logger.warning("Nutri Points immediate refresh after SSE connect failed: %s", exc)
 
+    async def _handle_event(self, event_id: str | None, event_name: str, payload: dict[str, Any]) -> None:
+        if event_name in REFRESH_EVENT_NAMES:
+            self._coordinator.mark_stream_event()
+            try:
+                await self._on_day_status_changed()
+            except Exception as exc:  # pragma: no cover - coordinator refresh safety
+                self._logger.warning("Nutri Points refresh after SSE event failed: %s", exc)
+        if event_name == "food_weighing_session_started" and self._on_weighing_session_started is not None:
+            try:
+                payload = await self._on_weighing_session_started(payload)
+            except ValueError as exc:
+                self._logger.warning("Nutri Points rejected an invalid weighing-session event: %s", exc)
+                event_name = ""
+        if event_name in AUTOMATION_EVENT_NAMES and self._hass is not None and self._entry_id is not None:
+            async_dispatcher_send(self._hass, automation_event_signal(self._entry_id), event_name, payload)
+        if event_id is not None:
+            try:
+                await self._save_cursor(int(event_id))
+            except ValueError:
+                self._logger.warning("Nutri Points SSE returned an invalid event id: %s", event_id)
+
     async def _run(self) -> None:
         await self._load_cursor()
         backoff_seconds = SSE_RECONNECT_MIN_SECONDS
@@ -131,32 +152,26 @@ class NutriPointsEventStreamListener:
                     return
                 if self._expected_server_uuid is not None:
                     await self._api_client.async_validate_identity(self._expected_server_uuid)
-                async for event_id, event_name, payload in self._api_client.async_stream_home_assistant_events(
+                connected_at = asyncio.get_running_loop().time()
+
+                def on_activity(started_at: float = connected_at) -> None:
+                    nonlocal backoff_seconds
+                    self._coordinator.mark_stream_activity()
+                    if asyncio.get_running_loop().time() - started_at >= 15:
+                        backoff_seconds = SSE_RECONNECT_MIN_SECONDS
+
+                stream = self._api_client.async_stream_home_assistant_events(
                     on_connect=self._handle_stream_connected,
+                    on_activity=on_activity,
                     last_event_id=self._cursor,
-                ):
-                    if self._stop_event.is_set():
-                        break
-                    backoff_seconds = SSE_RECONNECT_MIN_SECONDS
-                    if event_name in REFRESH_EVENT_NAMES:
-                        self._coordinator.mark_stream_event()
-                        try:
-                            await self._on_day_status_changed()
-                        except Exception as exc:  # pragma: no cover - coordinator refresh safety
-                            self._logger.warning("Nutri Points refresh after SSE event failed: %s", exc)
-                    if event_name == "food_weighing_session_started" and self._on_weighing_session_started is not None:
-                        try:
-                            payload = await self._on_weighing_session_started(payload)
-                        except ValueError as exc:
-                            self._logger.warning("Nutri Points rejected an invalid weighing-session event: %s", exc)
-                            event_name = ""
-                    if event_name in AUTOMATION_EVENT_NAMES and self._hass is not None and self._entry_id is not None:
-                        async_dispatcher_send(self._hass, automation_event_signal(self._entry_id), event_name, payload)
-                    if event_id is not None:
-                        try:
-                            await self._save_cursor(int(event_id))
-                        except ValueError:
-                            self._logger.warning("Nutri Points SSE returned an invalid event id: %s", event_id)
+                )
+                async with contextlib.aclosing(stream):
+                    async for event_id, event_name, payload in stream:
+                        if self._stop_event.is_set():
+                            return
+                        backoff_seconds = SSE_RECONNECT_MIN_SECONDS
+                        await self._handle_event(event_id, event_name, payload)
+                raise NutriPointsApiError("Nutri Points SSE stream closed.")
             except asyncio.CancelledError:
                 raise
             except NutriPointsReplayGapError as exc:

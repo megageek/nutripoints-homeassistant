@@ -47,6 +47,7 @@ class NutriPointsDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_readiness_error: str | None = None
         self.stream_status = "connecting"
         self.last_stream_error: str | None = None
+        self.last_stream_activity_at: str | None = None
         self.last_stream_event_at: str | None = None
         self.last_stream_connect_attempt_at: str | None = None
         self.last_stream_connected_at: str | None = None
@@ -81,6 +82,9 @@ class NutriPointsDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.last_stream_error = None
         self.last_stream_connected_at = timestamp
 
+    def mark_stream_activity(self) -> None:
+        self.last_stream_activity_at = self._utc_now_iso()
+
     def mark_stream_event(self) -> None:
         self.last_stream_event_at = self._utc_now_iso()
 
@@ -96,6 +100,7 @@ class NutriPointsDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "connection_mode": "streaming" if self.stream_status == "connected" else "polling_fallback",
             "stream_status": self.stream_status,
             "last_stream_error": self.last_stream_error,
+            "last_stream_activity_at": self.last_stream_activity_at,
             "last_stream_event_at": self.last_stream_event_at,
             "last_stream_connect_attempt_at": self.last_stream_connect_attempt_at,
             "last_stream_connected_at": self.last_stream_connected_at,

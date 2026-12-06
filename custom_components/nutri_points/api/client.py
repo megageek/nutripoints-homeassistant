@@ -1,15 +1,19 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+import asyncio
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import datetime
 import json
+import random
 from typing import Any, NotRequired, TypedDict, cast
 from uuid import UUID, uuid4
 
 from aiohttp import (
+    ClientConnectionError,
     ClientConnectorCertificateError,
     ClientConnectorError,
     ClientError,
+    ClientPayloadError,
     ClientResponseError,
     ClientSession,
     ClientSSLError,
@@ -180,34 +184,65 @@ class NutriPointsApiClient:
         payload: dict[str, Any] | None = None,
         with_idempotency: bool = False,
     ) -> dict[str, Any]:
-        url = f"{self._base_url}{path}"
+        headers = self._headers(with_idempotency=with_idempotency)
+        retryable = method == "GET" or path in {
+            FOOD_LOG_ENDPOINT,
+            ACTIVITY_LOG_ENDPOINT,
+            DRINK_LOG_ENDPOINT,
+            WEIGHT_LOG_ENDPOINT,
+            STEPS_LOG_ENDPOINT,
+        }
         try:
-            async with self._session.request(
-                method,
-                url,
-                headers=self._headers(with_idempotency=with_idempotency),
-                json=payload,
-                ssl=self._verify_ssl,
-                timeout=ClientTimeout(total=30),
-            ) as response:
-                if response.status == 401:
-                    raise NutriPointsAuthError("Authentication failed with the provided API key.")
-                if response.status >= 400:
-                    await self._handle_error_response(response)
-                if response.content_type == "application/json":
-                    return await response.json()
-                return {}
-        except NutriPointsAuthError:
-            raise
+            async with asyncio.timeout(30):
+                for attempt in range(3):
+                    delay = 0.5 * 2**attempt + random.uniform(0, 0.25)
+                    can_retry = retryable and attempt < 2
+                    try:
+                        async with self._session.request(
+                            method,
+                            f"{self._base_url}{path}",
+                            headers=headers,
+                            json=payload,
+                            ssl=self._verify_ssl,
+                            timeout=ClientTimeout(total=8 if can_retry else 30),
+                        ) as response:
+                            if response.status == 401:
+                                raise NutriPointsAuthError("Authentication failed with the provided API key.")
+                            if can_retry and response.status in {429, 500, 502, 503, 504}:
+                                retry_after = response.headers.get("Retry-After", "")
+                                if retry_after.isascii() and retry_after.isdecimal():
+                                    delay = max(delay, min(5, int(retry_after[:9])))
+                            else:
+                                return await self._read_result(response, path=path)
+                    except ClientConnectorCertificateError, ClientSSLError:
+                        raise
+                    except TimeoutError, ClientConnectionError, ClientPayloadError:
+                        if not can_retry:
+                            raise
+                    await asyncio.sleep(delay)
         except (ClientConnectorCertificateError, ClientSSLError) as exc:
             raise NutriPointsTlsError(
                 "TLS verification failed while connecting to Nutri Points. Check the server certificate "
                 "or disable TLS verification if appropriate."
             ) from exc
-        except (TimeoutError, ClientConnectorError) as exc:
-            raise NutriPointsApiError(f"Unable to reach Nutri Points API: {exc}") from exc
+        except TimeoutError as exc:
+            raise NutriPointsApiError("Nutri Points API request timed out.") from exc
         except ClientError as exc:
             raise NutriPointsApiError(f"Unable to reach Nutri Points API: {exc}") from exc
+        raise AssertionError("REST retry loop did not return or raise")
+
+    async def _read_result(self, response: Any, *, path: str) -> dict[str, Any]:
+        if path == TODAY_ENDPOINT and response.status == 409 and response.content_type == "application/json":
+            payload = await response.json()
+            detail = payload.get("detail") if isinstance(payload, dict) else None
+            if isinstance(detail, dict) and detail.get("error_code") == "budget_not_ready":
+                return _normalize_today_status_payload({"status": "setup_blocked", "detail": detail})
+        if response.status >= 400:
+            await self._handle_error_response(response)
+        payload = await response.json() if response.content_type == "application/json" else {}
+        if path == TODAY_ENDPOINT:
+            return _normalize_today_status_payload(payload if isinstance(payload, dict) else {})
+        return payload
 
     async def _handle_error_response(self, response: Any) -> None:
         error_message = await self._read_error_message(response)
@@ -273,44 +308,7 @@ class NutriPointsApiClient:
         return runtime
 
     async def async_get_today_status(self) -> dict[str, Any]:
-        url = f"{self._base_url}{TODAY_ENDPOINT}"
-        try:
-            async with self._session.request(
-                "GET",
-                url,
-                headers=self._headers(with_idempotency=False),
-                ssl=self._verify_ssl,
-                timeout=ClientTimeout(total=30),
-            ) as response:
-                if response.status == 401:
-                    raise NutriPointsAuthError("Authentication failed with the provided API key.")
-                payload = await response.json() if response.content_type == "application/json" else {}
-                if response.status == 409 and isinstance(payload, dict):
-                    detail_value = payload.get("detail")
-                    detail: dict[str, Any] = detail_value if isinstance(detail_value, dict) else {}
-                    if detail.get("error_code") == "budget_not_ready":
-                        return {
-                            "status": "setup_blocked",
-                            "date": None,
-                            "timezone": None,
-                            "detail_message": detail.get("message"),
-                            "detail_error_code": detail.get("error_code"),
-                            "detail_retryable": detail.get("retryable"),
-                        }
-                if response.status >= 400:
-                    await self._handle_error_response(response)
-                return _normalize_today_status_payload(payload if isinstance(payload, dict) else {})
-        except NutriPointsAuthError:
-            raise
-        except (ClientConnectorCertificateError, ClientSSLError) as exc:
-            raise NutriPointsTlsError(
-                "TLS verification failed while connecting to Nutri Points. Check the server certificate "
-                "or disable TLS verification if appropriate."
-            ) from exc
-        except (TimeoutError, ClientConnectorError) as exc:
-            raise NutriPointsApiError(f"Unable to reach Nutri Points API: {exc}") from exc
-        except ClientError as exc:
-            raise NutriPointsApiError(f"Unable to reach Nutri Points API: {exc}") from exc
+        return await self._request(method="GET", path=TODAY_ENDPOINT)
 
     async def async_get_weight_overview(self, *, range: str = "all") -> dict[str, Any]:
         return await self._request(method="GET", path=f"{WEIGHT_OVERVIEW_ENDPOINT}?range={range}")
@@ -321,9 +319,10 @@ class NutriPointsApiClient:
     async def async_stream_home_assistant_events(
         self,
         *,
+        on_activity: Callable[[], None] | None = None,
         on_connect: Callable[[], Awaitable[None]] | None = None,
         last_event_id: int | None = None,
-    ) -> AsyncIterator[tuple[str | None, str, dict[str, Any]]]:
+    ) -> AsyncGenerator[tuple[str | None, str, dict[str, Any]]]:
         url = f"{self._base_url}{HA_EVENTS_ENDPOINT}"
         try:
             headers = self._headers(with_idempotency=False)
@@ -334,7 +333,7 @@ class NutriPointsApiClient:
                 url,
                 headers=headers,
                 ssl=self._verify_ssl,
-                timeout=ClientTimeout(total=None, sock_read=SSE_READ_TIMEOUT_SECONDS),
+                timeout=ClientTimeout(total=None, connect=10, sock_read=SSE_READ_TIMEOUT_SECONDS),
             ) as response:
                 if response.status == 401:
                     raise NutriPointsAuthError("Authentication failed with the provided API key.")
@@ -352,6 +351,8 @@ class NutriPointsApiClient:
                 event_id: str | None = None
                 event_payload: dict[str, Any] = {}
                 async for raw_chunk in response.content:
+                    if on_activity is not None:
+                        on_activity()
                     line = raw_chunk.decode("utf-8").strip()
                     if not line:
                         if event_name is not None:

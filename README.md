@@ -24,6 +24,8 @@ When migrating from the component previously bundled in the Nutri Points server 
   food-weighing session starts.
 - Persists the last durable event ID per config entry and replays missed events after reconnect. If server retention has elapsed, a Repair identifies the gap before the integration resumes.
 - Falls back to polling automatically while the stream is disconnected.
+- Heartbeats keep an idle stream healthy. After 45 seconds without stream data, the integration reconnects and resumes from its last saved event.
+- Reads and log actions briefly retry temporary connection failures. Log retries reuse the same request ID to avoid duplicate entries. If an action still fails after a connection drop, check the ledger before submitting it again.
 - Exposes point, drink, weight, planning, budget, and weigh-in entities.
 - Reports persistent authentication, host, network-policy, contract, and transport failures through Repairs.
 - Registers nutrition logging and food-weighing projection, preview, completion, and cancellation actions under

@@ -16,6 +16,27 @@ from custom_components.nutri_points.api import (
 from custom_components.nutri_points.coordinator import NutriPointsEventStreamListener
 
 
+async def test_write_reuses_mutation_headers_after_response_loss(monkeypatch) -> None:
+    """An ambiguous write failure retries the same logical action."""
+    monkeypatch.setattr("custom_components.nutri_points.api.client.asyncio.sleep", AsyncMock())
+    session = MagicMock()
+    first = MagicMock()
+    first.__aenter__.side_effect = TimeoutError
+    second = MagicMock()
+    response = second.__aenter__.return_value
+    response.status = 200
+    response.content_type = "application/json"
+    response.json = AsyncMock(return_value={"points": 2})
+    session.request.side_effect = [first, second]
+    client = NutriPointsApiClient(session=session, base_url="http://nutri.local", api_key="test")
+
+    assert await client.async_log_activity(kcal=120) == {"points": 2}
+    original, retry = session.request.call_args_list
+    assert original.kwargs["json"] == retry.kwargs["json"]
+    assert original.kwargs["headers"] == retry.kwargs["headers"]
+    assert original.kwargs["headers"]["Idempotency-Key"] == retry.kwargs["headers"]["X-Client-Mutation-Id"]
+
+
 async def test_sse_socket_timeout_is_a_reconnectable_error() -> None:
     """Ignore heartbeat comments and close the response after read inactivity."""
 
@@ -35,8 +56,10 @@ async def test_sse_socket_timeout_is_a_reconnectable_error() -> None:
     response.content = lines()
     client = NutriPointsApiClient(session=session, base_url="http://nutri.local", api_key="test")
 
-    stream = client.async_stream_home_assistant_events(last_event_id=42)
+    activity = MagicMock()
+    stream = client.async_stream_home_assistant_events(last_event_id=42, on_activity=activity)
     assert await anext(stream) == (None, "readiness_changed", {})
+    assert activity.call_count == 5
     with pytest.raises(NutriPointsApiError, match="SSE stream read timed out"):
         await anext(stream)
 
@@ -85,7 +108,7 @@ async def test_stream_refreshes_on_connect_and_known_events() -> None:
     coordinator = FakeCoordinator()
 
     class Api:
-        async def async_stream_home_assistant_events(self, *, on_connect=None, last_event_id=None):
+        async def async_stream_home_assistant_events(self, *, on_connect=None, on_activity=None, last_event_id=None):
             await on_connect()
             for event in ("readiness_changed", "weight_overview_changed", "unknown"):
                 yield None, event, {}
@@ -118,7 +141,7 @@ async def test_stream_records_api_failure_before_reconnect(monkeypatch) -> None:
     class Api:
         calls = 0
 
-        async def async_stream_home_assistant_events(self, *, on_connect=None, last_event_id=None):
+        async def async_stream_home_assistant_events(self, *, on_connect=None, on_activity=None, last_event_id=None):
             self.calls += 1
             if self.calls == 1:
                 await on_connect()
@@ -127,6 +150,7 @@ async def test_stream_records_api_failure_before_reconnect(monkeypatch) -> None:
             assert last_event_id == 42
             await on_connect()
             refreshed.set()
+            await asyncio.Event().wait()
             if False:
                 yield None, "day_status_changed", {}
 
