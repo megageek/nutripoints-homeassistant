@@ -39,6 +39,8 @@ jobs:
 
       - name: Bootstrap Home Assistant test environment
         run: ./script/setup/bootstrap
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Run integration tests with coverage
         # Keep CI below the measured result while preventing meaningful regressions.
