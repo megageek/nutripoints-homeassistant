@@ -87,6 +87,16 @@ def test_stable_rw_v11_preserves_home_assistant_payload_contract() -> None:
     assert v11_profile == v10_profile
 
 
+def test_stable_rw_v21_profile_exposes_weighing_session_ended_events() -> None:
+    """The v21 profile introduces the ended event that the integration handles."""
+    v20_profile = load_json("stable-rw-v20", "home_assistant/profile.json")
+    v21_profile = load_json("stable-rw-v21", "home_assistant/profile.json")
+
+    assert "food_weighing_session_ended" not in v20_profile["sse_events"]
+    assert "food_weighing_session_ended" in v21_profile["sse_events"]
+    assert "food_weighing_session_ended" in AUTOMATION_EVENT_NAMES
+
+
 @pytest.mark.parametrize(
     "server_uuid",
     [

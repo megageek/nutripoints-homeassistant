@@ -40,11 +40,12 @@ WEIGHING_SESSIONS_ENDPOINT = "/api/v1/weighing-sessions"
 API_CONTRACT_TAG_PATTERN = re.compile(r"stable-rw-v([1-9][0-9]*)$")
 MINIMUM_API_CONTRACT_GENERATION = 1
 IDENTITY_MINIMUM_API_CONTRACT_GENERATION = 5
+WEIGHING_SESSION_ENDED_MINIMUM_API_CONTRACT_GENERATION = 21
 
 # This is the published-fixture matrix for development tests, not a runtime
 # compatibility ceiling. Keep it until the contract package exposes the matrix
 # directly to the test suite.
-SUPPORTED_API_CONTRACT_TAGS = tuple(f"stable-rw-v{generation}" for generation in range(1, 16))
+SUPPORTED_API_CONTRACT_TAGS = tuple(f"stable-rw-v{generation}" for generation in range(1, 23))
 
 
 def api_contract_generation(contract_tag: str) -> int | None:
@@ -60,6 +61,7 @@ IDENTITY_MISMATCH_ISSUE_SUFFIX = "server_identity_mismatch"
 AUTOMATION_EVENTS_CAPABILITY = "ha_automation_events_v1"
 WEIGHING_SESSIONS_CAPABILITY = "ha_food_weighing_sessions_v1"
 AUTOMATION_EVENT_NAMES = (
+    "food_weighing_session_ended",
     "food_weighing_session_started",
     "meal_food_logged",
     "weigh_in_summary_generated",

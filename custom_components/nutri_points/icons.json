@@ -30,6 +30,9 @@
     "food_logged": {
       "trigger": "mdi:food-apple"
     },
+    "food_weighing_session_ended": {
+      "trigger": "mdi:scale-off"
+    },
     "food_weighing_session_started": {
       "trigger": "mdi:scale"
     },

@@ -51,6 +51,7 @@ class NutriPointsEventStreamListener:
         expected_server_uuid: str | None = None,
         identity_guard: NutriPointsIdentityGuard | None = None,
         on_weighing_session_started: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
+        on_weighing_session_ended: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None,
     ) -> None:
         self._api_client = api_client
         self._coordinator = coordinator
@@ -63,7 +64,10 @@ class NutriPointsEventStreamListener:
         self._entry_id = entry_id
         self._expected_server_uuid = expected_server_uuid
         self._identity_guard = identity_guard
-        self._on_weighing_session_started = on_weighing_session_started
+        self._weighing_session_handlers = {
+            "food_weighing_session_started": on_weighing_session_started,
+            "food_weighing_session_ended": on_weighing_session_ended,
+        }
         self._cursor: int | None = None
         self._cursor_store = Store(hass, 1, f"{DOMAIN}.{entry_id}.automation_cursor") if hass and entry_id else None
 
@@ -128,9 +132,10 @@ class NutriPointsEventStreamListener:
                 await self._on_day_status_changed()
             except Exception as exc:  # pragma: no cover - coordinator refresh safety
                 self._logger.warning("Nutri Points refresh after SSE event failed: %s", exc)
-        if event_name == "food_weighing_session_started" and self._on_weighing_session_started is not None:
+        weighing_session_handler = self._weighing_session_handlers.get(event_name)
+        if weighing_session_handler is not None:
             try:
-                payload = await self._on_weighing_session_started(payload)
+                payload = await weighing_session_handler(payload)
             except ValueError as exc:
                 self._logger.warning("Nutri Points rejected an invalid weighing-session event: %s", exc)
                 event_name = ""

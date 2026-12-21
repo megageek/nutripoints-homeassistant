@@ -33,6 +33,13 @@ food_weighing_session_started:
         select:
           translation_key: meal_type
           options: [any, breakfast, lunch, dinner, snack]
+food_weighing_session_ended:
+  fields:
+    entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: nutri_points
 weigh_in_summary_generated:
   fields:
     entry_id:

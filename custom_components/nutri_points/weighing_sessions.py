@@ -287,6 +287,23 @@ class NutriPointsWeighingSessionManager:
         await self._async_save()
         return dict(deepcopy(session))
 
+    async def async_handle_ended(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Validate an ended event and mark the matching retained session as terminal."""
+        session_id = payload.get("session_id")
+        status = payload.get("status")
+        if not isinstance(session_id, str) or not session_id:
+            self.last_validation_error = "Session field 'session_id' is missing."
+            raise NutriPointsWeighingSessionError(self.last_validation_error)
+        if not isinstance(status, str) or status not in TERMINAL_STATUSES:
+            self.last_validation_error = "Session final status is invalid."
+            raise NutriPointsWeighingSessionError(self.last_validation_error)
+        self.last_validation_error = None
+        session = self._sessions.get(session_id)
+        if session is not None and session["status"] == ACTIVE_STATUS:
+            session["status"] = status
+            await self._async_save()
+        return payload
+
     def session(self, session_id: str) -> NutriPointsWeighingSessionSnapshot:
         """Return an active retained session."""
         session = self._sessions.get(session_id)

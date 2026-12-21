@@ -6,15 +6,19 @@ import asyncio
 from importlib.resources import files
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import nutripoints_api_contract
 import pytest
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
 import voluptuous as vol
 
-from custom_components.nutri_points.const import DOMAIN, automation_event_signal
+from custom_components.nutri_points.api import NutriPointsApiClient
+from custom_components.nutri_points.const import CONF_API_KEY, CONF_BASE_URL, DOMAIN, automation_event_signal
+from custom_components.nutri_points.coordinator import NutriPointsEventStreamListener
 from custom_components.nutri_points.trigger import (
     FoodLoggedTrigger,
+    FoodWeighingSessionEndedTrigger,
     FoodWeighingSessionStartedTrigger,
     RecipePrintRequestedTrigger,
     WeighInSummaryTrigger,
@@ -23,6 +27,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_OPTIONS
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.trigger import TriggerConfig
+from homeassistant.setup import async_setup_component
 
 
 async def test_food_trigger_filters_and_exposes_event_payload(hass) -> None:
@@ -210,3 +215,101 @@ async def test_recipe_print_trigger_preserves_destination_and_recipe(hass) -> No
     assert runner.call_args.args[0] is payload
     assert payload["destination"] == {"name": "Kitchen Receipt", "key": "kitchen_receipt"}
     assert runner.call_args.args[0]["recipe"] == payload["recipe"]
+
+
+@pytest.mark.parametrize("status", ["cancelled", "completed", "expired"])
+async def test_weighing_session_ended_automation_exposes_session_and_status(hass, status: str) -> None:
+    """An automation receives the session identifier and each final status."""
+    entry = MockConfigEntry(domain=DOMAIN, state=ConfigEntryState.LOADED)
+    entry.runtime_data = SimpleNamespace(weighing_session_ended_supported=True)
+    entry.add_to_hass(hass)
+    events = async_capture_events(hass, "scale_session_ended")
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "triggers": {
+                    "trigger": "nutri_points.food_weighing_session_ended",
+                    "options": {"entry_id": entry.entry_id},
+                },
+                "actions": {
+                    "event": "scale_session_ended",
+                    "event_data": {
+                        "session_id": "{{ trigger.session_id }}",
+                        "status": "{{ trigger.status }}",
+                    },
+                },
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    async_dispatcher_send(
+        hass,
+        automation_event_signal(entry.entry_id),
+        "food_weighing_session_ended",
+        {"event_id": 105, "session_id": "session-1", "status": status},
+    )
+    await hass.async_block_till_done()
+
+    assert [event.data for event in events] == [{"session_id": "session-1", "status": status}]
+
+
+@pytest.mark.parametrize(
+    ("supported", "options", "message"),
+    [
+        (False, {}, "does not advertise"),
+        (True, {"meal_type": "lunch"}, "extra keys not allowed"),
+    ],
+)
+async def test_weighing_session_ended_trigger_rejects_unusable_config(
+    hass, supported: bool, options: dict[str, str], message: str
+) -> None:
+    """Servers without the event and filters it cannot match are rejected."""
+    entry = MockConfigEntry(domain=DOMAIN, state=ConfigEntryState.LOADED)
+    entry.runtime_data = SimpleNamespace(
+        weighing_sessions_supported=True,
+        weighing_session_ended_supported=supported,
+    )
+    entry.add_to_hass(hass)
+
+    with pytest.raises(vol.Invalid, match=message):
+        await FoodWeighingSessionEndedTrigger.async_validate_config(
+            hass, {CONF_OPTIONS: {"entry_id": entry.entry_id, **options}}
+        )
+
+
+@pytest.mark.parametrize(
+    ("generation", "supported"),
+    [("stable-rw-v20", False), ("stable-rw-v21", True), ("stable-rw-v22", True)],
+)
+async def test_weighing_session_ended_trigger_requires_v21_server(hass, generation: str, supported: bool) -> None:
+    """Setup enables the ended trigger only for generations that publish the event."""
+    runtime = nutripoints_api_contract.load_json(generation, "home_assistant/fixtures.json")["runtime"]
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        minor_version=2,
+        unique_id=runtime["server_uuid"],
+        data={CONF_BASE_URL: "http://nutri.local", CONF_API_KEY: "npk_test"},
+    )
+    entry.add_to_hass(hass)
+    with (
+        patch("custom_components.nutri_points.async_get_clientsession", return_value=Mock()),
+        patch.object(NutriPointsApiClient, "async_validate_runtime", new=AsyncMock(return_value=runtime)),
+        patch.object(NutriPointsApiClient, "async_get_today_status", new=AsyncMock(return_value={"status": "ready"})),
+        patch.object(NutriPointsApiClient, "async_get_weight_overview", new=AsyncMock(return_value={})),
+        patch.object(NutriPointsApiClient, "async_get_today_readiness", new=AsyncMock(return_value={})),
+        patch.object(NutriPointsEventStreamListener, "start"),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    config = {CONF_OPTIONS: {"entry_id": entry.entry_id}}
+
+    assert await FoodWeighingSessionStartedTrigger.async_validate_config(hass, config)
+    if supported:
+        assert await FoodWeighingSessionEndedTrigger.async_validate_config(hass, config) == config
+    else:
+        with pytest.raises(vol.Invalid, match="does not advertise"):
+            await FoodWeighingSessionEndedTrigger.async_validate_config(hass, config)

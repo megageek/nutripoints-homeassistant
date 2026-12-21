@@ -52,9 +52,9 @@ nutrition snapshot and calculation descriptor to an ESPHome node:
 ```yaml
 alias: Send Nutri Points session to kitchen scale
 triggers:
-  - trigger: nutri_points
-    type: food_weighing_session_started
-    entry_id: YOUR_NUTRI_POINTS_CONFIG_ENTRY_ID
+  - trigger: nutri_points.food_weighing_session_started
+    options:
+      entry_id: YOUR_NUTRI_POINTS_CONFIG_ENTRY_ID
 actions:
   - action: esphome.kitchen_scale_start_food_weighing
     data:
@@ -285,4 +285,33 @@ actions:
       session_id: "{{ preview.session_id }}"
       grams: "{{ preview.grams }}"
     response_variable: completed_session
+```
+
+A session can also end away from the scale: it can be cancelled in the Nutri Points app, completed by another
+client, or expire. With a `stable-rw-v21` or newer server, use the session-ended trigger to clear the scale.
+`trigger.status` is `cancelled`, `completed`, or `expired`:
+
+```yaml
+alias: Clear ended Nutri Points session from kitchen scale
+triggers:
+  - trigger: nutri_points.food_weighing_session_ended
+    options:
+      entry_id: YOUR_NUTRI_POINTS_CONFIG_ENTRY_ID
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.session_id == states('text_sensor.kitchen_scale_nutri_points_session_id') }}
+actions:
+  - action: esphome.kitchen_scale_clear_food_weighing
+```
+
+Add the matching action under `api: actions:` in the ESPHome configuration:
+
+```yaml
+- action: clear_food_weighing
+  then:
+    - lambda: |-
+        id(weighing_active) = false;
+        id(weighing_session_id) = "";
+        id(active_weighing_session).publish_state("");
 ```

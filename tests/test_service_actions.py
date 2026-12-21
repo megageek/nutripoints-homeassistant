@@ -45,6 +45,7 @@ async def test_service_write_uses_loaded_runtime_and_refreshes(hass: HomeAssista
         listener=AsyncMock(),
         automation_events_supported=False,
         weighing_sessions_supported=False,
+        weighing_session_ended_supported=False,
         weighing_sessions=AsyncMock(),
         runtime_metadata={},
     )
@@ -83,6 +84,7 @@ async def test_service_requires_entry_id_with_multiple_loaded_entries(
             listener=AsyncMock(),
             automation_events_supported=False,
             weighing_sessions_supported=False,
+            weighing_session_ended_supported=False,
             weighing_sessions=AsyncMock(),
             runtime_metadata={},
         )
@@ -136,6 +138,7 @@ async def test_project_weighing_session_returns_local_response(hass: HomeAssista
         listener=AsyncMock(),
         automation_events_supported=True,
         weighing_sessions_supported=True,
+        weighing_session_ended_supported=True,
         weighing_sessions=manager,
         runtime_metadata={},
     )

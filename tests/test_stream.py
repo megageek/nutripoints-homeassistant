@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from importlib.resources import files
+import json
 import logging
 from unittest.mock import AsyncMock, MagicMock
 
+import nutripoints_api_contract
 import pytest
 
 from custom_components.nutri_points.api import (
@@ -13,7 +16,14 @@ from custom_components.nutri_points.api import (
     NutriPointsApiError,
     NutriPointsIdentityMismatchError,
 )
+from custom_components.nutri_points.const import automation_event_signal
 from custom_components.nutri_points.coordinator import NutriPointsEventStreamListener
+from custom_components.nutri_points.weighing_sessions import (
+    NutriPointsWeighingSessionError,
+    NutriPointsWeighingSessionManager,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 
 async def test_write_reuses_mutation_headers_after_response_loss(monkeypatch) -> None:
@@ -197,3 +207,71 @@ async def test_stream_stops_on_server_identity_mismatch() -> None:
 
     guard.async_handle_mismatch.assert_awaited_once()
     api.async_stream_home_assistant_events.assert_not_called()
+
+
+async def test_weighing_session_ended_survives_reconnect_replay(hass: HomeAssistant, monkeypatch) -> None:
+    """A published ended event is dispatched, and replaying it leaves the same final state."""
+    for name in ("MIN_SECONDS", "MAX_SECONDS", "JITTER_SECONDS"):
+        monkeypatch.setattr(f"custom_components.nutri_points.coordinator.stream.SSE_RECONNECT_{name}", 0.0)
+    fixture = files(nutripoints_api_contract).joinpath(
+        "data/generations/stable-rw-v21/home_assistant/sse-events.ndjson"
+    )
+    published = [json.loads(line) for line in fixture.read_text(encoding="utf-8").splitlines()]
+    ended = next(event["data"] for event in published if event["event"] == "food_weighing_session_ended")
+    v10 = files(nutripoints_api_contract).joinpath("data/generations/stable-rw-v10/home_assistant/sse-events.ndjson")
+    started = next(
+        event["data"]
+        for event in map(json.loads, v10.read_text(encoding="utf-8").splitlines())
+        if event["event"] == "food_weighing_session_started"
+    )
+    started = {**started, "expires_at": "2099-07-25T12:18:00Z"}
+    assert started["id"] == ended["session_id"]
+    replayed = asyncio.Event()
+    cursors: list[int | None] = []
+
+    class Api:
+        async def async_stream_home_assistant_events(self, *, on_connect=None, on_activity=None, last_event_id=None):
+            cursors.append(last_event_id)
+            await on_connect()
+            if len(cursors) == 1:
+                yield "104", "food_weighing_session_started", started
+                yield "105", "food_weighing_session_ended", ended
+                raise NutriPointsApiError("Nutri Points SSE stream read timed out.")
+            yield "105", "food_weighing_session_ended", ended
+            yield "106", "food_weighing_session_ended", {"session_id": ended["session_id"], "status": "unknown"}
+            replayed.set()
+            await asyncio.Event().wait()
+
+    manager = NutriPointsWeighingSessionManager(hass, "entry-1", AsyncMock())
+    received: list[tuple[str, dict]] = []
+
+    @callback
+    def record(event_name: str, payload: dict) -> None:
+        received.append((event_name, payload))
+
+    remove = async_dispatcher_connect(hass, automation_event_signal("entry-1"), record)
+    listener = NutriPointsEventStreamListener(
+        api_client=Api(),
+        coordinator=FakeCoordinator(),
+        on_day_status_changed=AsyncMock(),
+        logger=logging.getLogger(__name__),
+        hass=hass,
+        entry_id="entry-1",
+        on_weighing_session_started=manager.async_handle_started,
+        on_weighing_session_ended=manager.async_handle_ended,
+    )
+    listener.start()
+    await asyncio.wait_for(replayed.wait(), timeout=1)
+    await listener.stop()
+    await hass.async_block_till_done()
+    remove()
+
+    assert cursors == [None, 105]
+    assert [name for name, _ in received] == [
+        "food_weighing_session_started",
+        "food_weighing_session_ended",
+        "food_weighing_session_ended",
+    ]
+    assert received[-1][1] == ended
+    with pytest.raises(NutriPointsWeighingSessionError, match="is cancelled"):
+        manager.session(ended["session_id"])

@@ -20,6 +20,7 @@ class NutriPointsRuntimeData:
     listener: NutriPointsEventStreamListener
     automation_events_supported: bool
     weighing_sessions_supported: bool
+    weighing_session_ended_supported: bool
     weighing_sessions: NutriPointsWeighingSessionManager
     runtime_metadata: NutriPointsRuntimeMetadata
 

@@ -142,6 +142,16 @@
         }
       }
     },
+    "food_weighing_session_ended": {
+      "name": "Food weighing session ended",
+      "description": "Triggers when a food weighing session is completed, cancelled, or expires in Nutri Points.",
+      "fields": {
+        "entry_id": {
+          "name": "Nutri Points server",
+          "description": "The Nutri Points server whose weighing sessions should trigger the automation."
+        }
+      }
+    },
     "food_weighing_session_started": {
       "name": "Food weighing session started",
       "description": "Triggers when a food weighing session starts in Nutri Points.",

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import voluptuous as vol
 
@@ -16,6 +16,9 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import AUTOMATION_EVENTS_CAPABILITY, DOMAIN, WEIGHING_SESSIONS_CAPABILITY, automation_event_signal
 
+if TYPE_CHECKING:
+    from .data import NutriPointsRuntimeData
+
 CONF_ENTRY_ID = "entry_id"
 CONF_TRIGGER_ACTION = "trigger_action"
 CONF_MEAL_TYPE = "meal_type"
@@ -28,13 +31,22 @@ class NutriPointsAutomationTrigger(Trigger):
     event_name: str
     allowed_actions: tuple[str, ...]
     required_capability = AUTOMATION_EVENTS_CAPABILITY
+    supports_meal_type = True
+
+    @classmethod
+    def _is_supported(cls, runtime_data: NutriPointsRuntimeData) -> bool:
+        """Return whether the connected server can emit this trigger's event."""
+        if cls.required_capability == WEIGHING_SESSIONS_CAPABILITY:
+            return runtime_data.weighing_sessions_supported
+        return runtime_data.automation_events_supported
 
     @classmethod
     async def async_validate_config(cls, hass: HomeAssistant, config: ConfigType) -> ConfigType:
-        options_schema: dict[Any, Any] = {
-            vol.Required(CONF_ENTRY_ID): cv.string,
-            vol.Optional(CONF_MEAL_TYPE, default=ANY): vol.In((ANY, "breakfast", "lunch", "dinner", "snack")),
-        }
+        options_schema: dict[Any, Any] = {vol.Required(CONF_ENTRY_ID): cv.string}
+        if cls.supports_meal_type:
+            options_schema[vol.Optional(CONF_MEAL_TYPE, default=ANY)] = vol.In(
+                (ANY, "breakfast", "lunch", "dinner", "snack")
+            )
         if cls.allowed_actions:
             options_schema[vol.Optional(CONF_TRIGGER_ACTION, default=ANY)] = vol.In((ANY, *cls.allowed_actions))
         schema = vol.Schema({vol.Required(CONF_OPTIONS): options_schema})
@@ -45,14 +57,7 @@ class NutriPointsAutomationTrigger(Trigger):
             entry is None
             or entry.domain != DOMAIN
             or entry.state is not ConfigEntryState.LOADED
-            or (
-                cls.required_capability == AUTOMATION_EVENTS_CAPABILITY
-                and not entry.runtime_data.automation_events_supported
-            )
-            or (
-                cls.required_capability == WEIGHING_SESSIONS_CAPABILITY
-                and not entry.runtime_data.weighing_sessions_supported
-            )
+            or not cls._is_supported(entry.runtime_data)
         ):
             raise vol.Invalid("This Nutri Points entry does not advertise the required trigger capability")
         return validated
@@ -116,9 +121,21 @@ class FoodWeighingSessionStartedTrigger(NutriPointsAutomationTrigger):
     required_capability = WEIGHING_SESSIONS_CAPABILITY
 
 
+class FoodWeighingSessionEndedTrigger(NutriPointsAutomationTrigger):
+    event_name = "food_weighing_session_ended"
+    allowed_actions = ()
+    required_capability = WEIGHING_SESSIONS_CAPABILITY
+    supports_meal_type = False
+
+    @classmethod
+    def _is_supported(cls, runtime_data: NutriPointsRuntimeData) -> bool:
+        return runtime_data.weighing_session_ended_supported
+
+
 TRIGGERS: dict[str, type[Trigger]] = {
     "food_logged": FoodLoggedTrigger,
     "food_weighing_session_started": FoodWeighingSessionStartedTrigger,
+    "food_weighing_session_ended": FoodWeighingSessionEndedTrigger,
     "weigh_in_summary_generated": WeighInSummaryTrigger,
     "recipe_batch_label_requested": RecipeBatchLabelTrigger,
     "recipe_print_requested": RecipePrintRequestedTrigger,

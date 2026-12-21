@@ -243,3 +243,64 @@ async def test_completed_session_with_naive_expiry_remains_accessible(
     assert result["expires_at"] == "2099-12-20T21:38:54.751135Z"
     with pytest.raises(NutriPointsWeighingSessionError, match="is completed"):
         manager.session(weighing_session["id"])
+
+
+@pytest.mark.parametrize("status", ["cancelled", "completed", "expired"])
+async def test_ended_event_marks_and_persists_retained_session(
+    hass: HomeAssistant,
+    weighing_session: dict,
+    status: str,
+) -> None:
+    """A final status blocks further use of the session, including after a restart."""
+    manager = NutriPointsWeighingSessionManager(hass, "entry-one", AsyncMock())
+    await manager.async_handle_started(weighing_session)
+    payload = {"event_id": 105, "session_id": weighing_session["id"], "status": status}
+
+    assert await manager.async_handle_ended(payload) == payload
+
+    restored = NutriPointsWeighingSessionManager(hass, "entry-one", AsyncMock())
+    await restored.async_initialize(refresh=False)
+    for current in (manager, restored):
+        with pytest.raises(NutriPointsWeighingSessionError, match=f"is {status}"):
+            current.session(weighing_session["id"])
+
+
+async def test_ended_event_is_harmless_when_repeated_or_not_retained(
+    hass: HomeAssistant,
+    hass_storage: dict,
+    weighing_session: dict,
+) -> None:
+    """Duplicate and unknown sessions leave the retained state unchanged."""
+    manager = NutriPointsWeighingSessionManager(hass, "entry-one", AsyncMock())
+    await manager.async_handle_started(weighing_session)
+    ended = {"session_id": weighing_session["id"], "status": "cancelled"}
+    unknown = {"session_id": "not-retained", "status": "expired"}
+    await manager.async_handle_ended(ended)
+    before = manager.diagnostics()
+
+    assert await manager.async_handle_ended(ended) == ended
+    assert await manager.async_handle_ended(unknown) == unknown
+
+    assert manager.diagnostics() == before
+    stored = hass_storage["nutri_points.entry-one.weighing_sessions"]["data"]["sessions"]
+    assert {key: row["status"] for key, row in stored.items()} == {weighing_session["id"]: "cancelled"}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"status": "cancelled"},
+        {"session_id": "", "status": "cancelled"},
+        {"session_id": "session-1"},
+        {"session_id": "session-1", "status": "active"},
+        {"session_id": "session-1", "status": ["cancelled"]},
+    ],
+)
+async def test_ended_event_rejects_malformed_payload(hass: HomeAssistant, payload: dict) -> None:
+    """Payloads without a session identifier or final status are rejected."""
+    manager = NutriPointsWeighingSessionManager(hass, "entry-one", AsyncMock())
+
+    with pytest.raises(NutriPointsWeighingSessionError):
+        await manager.async_handle_ended(payload)
+
+    assert manager.last_validation_error is not None
