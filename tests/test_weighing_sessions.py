@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -14,6 +15,7 @@ from custom_components.nutri_points.weighing_sessions import (
     validate_session_snapshot,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 
 @pytest.fixture
@@ -169,3 +171,75 @@ async def test_manager_persists_and_restores_session(
 
     assert restored.project(weighing_session["id"], 40)["points"] == 3
     api_client.async_get_weighing_session.assert_awaited_once_with(weighing_session["id"])
+
+
+@pytest.mark.parametrize(
+    ("expires_at", "expected"),
+    [
+        ("2099-12-20T21:38:54.751135", "2099-12-20T21:38:54.751135Z"),
+        ("2099-12-20T21:38:54Z", "2099-12-20T21:38:54Z"),
+        ("2099-12-20T21:38:54+00:00", "2099-12-20T21:38:54Z"),
+        ("2099-12-20T21:38:54-05:00", "2099-12-21T02:38:54Z"),
+        ("2099-12-20T21:38:54+05:30", "2099-12-20T16:08:54Z"),
+    ],
+)
+async def test_validation_normalizes_expiry_to_utc(
+    hass: HomeAssistant,
+    weighing_session: dict,
+    expires_at: str,
+    expected: str,
+) -> None:
+    """Naive expiries are read as UTC, not local time, and offsets are converted."""
+    await hass.config.async_set_time_zone("America/New_York")
+    weighing_session["expires_at"] = expires_at
+
+    assert validate_session_snapshot(weighing_session)["expires_at"] == expected
+    assert weighing_session["expires_at"] == expires_at
+
+
+@pytest.mark.parametrize(
+    "expires_at",
+    ["not-a-timestamp", "2099-13-45T00:00:00Z", "0001-01-01T00:00:00+05:00"],
+)
+def test_validation_rejects_malformed_expiry(weighing_session: dict, expires_at: str) -> None:
+    """Unparsable, impossible, and out-of-range expiries are rejected."""
+    weighing_session["expires_at"] = expires_at
+
+    with pytest.raises(NutriPointsWeighingSessionError, match="expiry is invalid"):
+        validate_session_snapshot(weighing_session)
+
+
+@pytest.mark.parametrize(("offset", "expired"), [(timedelta(minutes=-1), True), (timedelta(minutes=1), False)])
+async def test_is_expired_reads_naive_timestamp_as_utc(
+    hass: HomeAssistant,
+    weighing_session: dict,
+    offset: timedelta,
+    expired: bool,
+) -> None:
+    """The expiry check compares naive timestamps as UTC without raising."""
+    await hass.config.async_set_time_zone("America/New_York")
+    manager = NutriPointsWeighingSessionManager(hass, "entry-one", AsyncMock())
+    weighing_session["expires_at"] = (dt_util.utcnow() + offset).replace(tzinfo=None).isoformat()
+
+    assert manager._is_expired(weighing_session) is expired  # noqa: SLF001 - Validation hides naive values from callers.
+
+
+async def test_completed_session_with_naive_expiry_remains_accessible(
+    hass: HomeAssistant,
+    weighing_session: dict,
+) -> None:
+    """A naive completion response does not break later access to the retained session."""
+    api_client = AsyncMock()
+    api_client.async_complete_weighing_session.return_value = {
+        **weighing_session,
+        "status": "completed",
+        "expires_at": "2099-12-20T21:38:54.751135",
+    }
+    manager = NutriPointsWeighingSessionManager(hass, "entry-one", api_client)
+    await manager.async_handle_started(weighing_session)
+
+    result = await manager.async_complete(weighing_session["id"], 40)
+
+    assert result["expires_at"] == "2099-12-20T21:38:54.751135Z"
+    with pytest.raises(NutriPointsWeighingSessionError, match="is completed"):
+        manager.session(weighing_session["id"])

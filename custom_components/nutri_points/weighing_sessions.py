@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from copy import deepcopy
+from datetime import datetime
 from decimal import ROUND_HALF_EVEN, ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, ReadOnly, TypedDict, cast
 
@@ -93,15 +94,30 @@ def _number(value: object, field: str) -> Decimal:
     return result
 
 
+def _parse_utc(value: str) -> datetime | None:
+    """Parse a session timestamp as UTC, returning None when it is malformed."""
+    try:
+        parsed = dt_util.parse_datetime(value)
+        if parsed is None:
+            return None
+        # Older servers omit the UTC offset; as_utc would assume Home Assistant's local time zone.
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=dt_util.UTC)
+        return dt_util.as_utc(parsed)
+    except OverflowError, ValueError:
+        return None
+
+
 def validate_session_snapshot(payload: dict[str, Any]) -> NutriPointsWeighingSessionSnapshot:
-    """Validate a v7 session snapshot while preserving its wire representation."""
+    """Validate a v7 session snapshot and normalize its expiry to explicit UTC."""
     required_strings = ("id", "status", "food_name", "applies_to_date", "created_at", "expires_at")
     for field in required_strings:
         if not isinstance(payload.get(field), str) or not payload[field]:
             raise NutriPointsWeighingSessionError(f"Session field '{field}' is missing.")
     if payload["status"] not in {ACTIVE_STATUS, *TERMINAL_STATUSES}:
         raise NutriPointsWeighingSessionError("Session status is invalid.")
-    if dt_util.parse_datetime(payload["expires_at"]) is None:
+    expires_at = _parse_utc(payload["expires_at"])
+    if expires_at is None:
         raise NutriPointsWeighingSessionError("Session expiry is invalid.")
     nutrition = payload.get("nutrition_per_100g")
     calculation = payload.get("points_calculation")
@@ -139,7 +155,9 @@ def validate_session_snapshot(payload: dict[str, Any]) -> NutriPointsWeighingSes
         raise NutriPointsWeighingSessionError("Session macro decimal places must be an integer from 0 through 8.")
     if _number(calculation["minimum_points"], "points_calculation.minimum_points") < 0:
         raise NutriPointsWeighingSessionError("Session minimum points cannot be negative.")
-    return cast(NutriPointsWeighingSessionSnapshot, deepcopy(payload))
+    snapshot = deepcopy(payload)
+    snapshot["expires_at"] = expires_at.isoformat().replace("+00:00", "Z")
+    return cast(NutriPointsWeighingSessionSnapshot, snapshot)
 
 
 def validate_projection_result(payload: dict[str, Any], session_id: str) -> NutriPointsProjectionResult:
@@ -223,7 +241,7 @@ class NutriPointsWeighingSessionManager:
         self.last_validation_error: str | None = None
 
     def _is_expired(self, session: NutriPointsWeighingSessionSnapshot) -> bool:
-        expires_at = dt_util.parse_datetime(session["expires_at"])
+        expires_at = _parse_utc(session["expires_at"])
         return expires_at is None or expires_at <= dt_util.utcnow()
 
     async def async_initialize(self, *, refresh: bool) -> None:
