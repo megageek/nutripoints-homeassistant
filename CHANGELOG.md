@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.6](https://github.com/megageek/nutripoints-homeassistant/compare/v0.5.5...v0.5.6) (2026-12-21)
+
+
+### Features
+
+* expose weighing-session-ended automation trigger ([be12952](https://github.com/megageek/nutripoints-homeassistant/commit/be12952c6a62773a494553e4f63ed32db335fc09)), closes [#61](https://github.com/megageek/nutripoints-homeassistant/issues/61)
+* support recipe ingredient scale target events ([ca2ece1](https://github.com/megageek/nutripoints-homeassistant/commit/ca2ece170c72c6a75d327fdcb954dd51998e1a60)), closes [#62](https://github.com/megageek/nutripoints-homeassistant/issues/62)
+
+
+### Bug Fixes
+
+* handle timezone-naive weighing session expiry timestamps ([005ab26](https://github.com/megageek/nutripoints-homeassistant/commit/005ab26b2d11d27ac027354f19d18cd79a5a7ca0)), closes [#60](https://github.com/megageek/nutripoints-homeassistant/issues/60)
+
 ## [0.5.5](https://github.com/megageek/nutripoints-homeassistant/compare/v0.5.4...v0.5.5) (2026-12-06)
 
 
