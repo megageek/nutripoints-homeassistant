@@ -20,6 +20,7 @@ from custom_components.nutri_points.trigger import (
     FoodLoggedTrigger,
     FoodWeighingSessionEndedTrigger,
     FoodWeighingSessionStartedTrigger,
+    RecipeIngredientMeasurementTargetTrigger,
     RecipePrintRequestedTrigger,
     WeighInSummaryTrigger,
 )
@@ -281,11 +282,13 @@ async def test_weighing_session_ended_trigger_rejects_unusable_config(
 
 
 @pytest.mark.parametrize(
-    ("generation", "supported"),
-    [("stable-rw-v20", False), ("stable-rw-v21", True), ("stable-rw-v22", True)],
+    ("generation", "ended_supported", "target_supported"),
+    [("stable-rw-v20", False, False), ("stable-rw-v21", True, False), ("stable-rw-v22", True, True)],
 )
-async def test_weighing_session_ended_trigger_requires_v21_server(hass, generation: str, supported: bool) -> None:
-    """Setup enables the ended trigger only for generations that publish the event."""
+async def test_setup_enables_triggers_by_contract_generation(
+    hass, generation: str, ended_supported: bool, target_supported: bool
+) -> None:
+    """Setup enables each trigger only for generations that publish its event."""
     runtime = nutripoints_api_contract.load_json(generation, "home_assistant/fixtures.json")["runtime"]
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -308,8 +311,66 @@ async def test_weighing_session_ended_trigger_requires_v21_server(hass, generati
     config = {CONF_OPTIONS: {"entry_id": entry.entry_id}}
 
     assert await FoodWeighingSessionStartedTrigger.async_validate_config(hass, config)
-    if supported:
-        assert await FoodWeighingSessionEndedTrigger.async_validate_config(hass, config) == config
-    else:
-        with pytest.raises(vol.Invalid, match="does not advertise"):
-            await FoodWeighingSessionEndedTrigger.async_validate_config(hass, config)
+    for trigger, supported in (
+        (FoodWeighingSessionEndedTrigger, ended_supported),
+        (RecipeIngredientMeasurementTargetTrigger, target_supported),
+    ):
+        if supported:
+            assert await trigger.async_validate_config(hass, config)
+        else:
+            with pytest.raises(vol.Invalid, match="does not advertise"):
+                await trigger.async_validate_config(hass, config)
+
+
+@pytest.mark.parametrize(
+    ("options", "measurement_type", "fires"),
+    [
+        ({}, "weight", True),
+        ({}, "volume", True),
+        ({"measurement_type": "weight"}, "weight", True),
+        ({"measurement_type": "weight"}, "volume", False),
+        ({"measurement_type": "volume"}, "volume", True),
+    ],
+)
+async def test_recipe_measurement_target_automation_forwards_snapshots(
+    hass, options: dict[str, str], measurement_type: str, fires: bool
+) -> None:
+    """Automations receive the server snapshots and can select one measurement type."""
+    entry = MockConfigEntry(domain=DOMAIN, state=ConfigEntryState.LOADED)
+    entry.runtime_data = SimpleNamespace(recipe_measurement_targets_supported=True)
+    entry.add_to_hass(hass)
+    payload = nutripoints_api_contract.load_json("stable-rw-v22", "home_assistant/fixtures.json")[
+        "recipe_ingredient_measurement_target_requested"
+    ]
+    if measurement_type == "volume":
+        payload = {**payload, "measurement": {"measurement_type": "volume", "value": 250.0, "unit": "ml"}}
+    events = async_capture_events(hass, "scale_target")
+    assert await async_setup_component(
+        hass,
+        "automation",
+        {
+            "automation": {
+                "triggers": {
+                    "trigger": "nutri_points.recipe_ingredient_measurement_target_requested",
+                    "options": {"entry_id": entry.entry_id, **options},
+                },
+                "actions": {
+                    "event": "scale_target",
+                    "event_data": {
+                        "recipe": "{{ trigger.recipe }}",
+                        "ingredient": "{{ trigger.ingredient }}",
+                        "measurement": "{{ trigger.measurement }}",
+                    },
+                },
+            }
+        },
+    )
+    await hass.async_block_till_done()
+
+    async_dispatcher_send(
+        hass, automation_event_signal(entry.entry_id), "recipe_ingredient_measurement_target_requested", payload
+    )
+    await hass.async_block_till_done()
+
+    expected = {key: payload[key] for key in ("recipe", "ingredient", "measurement")}
+    assert [event.data for event in events] == ([expected] if fires else [])

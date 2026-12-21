@@ -21,6 +21,7 @@ class NutriPointsRuntimeData:
     automation_events_supported: bool
     weighing_sessions_supported: bool
     weighing_session_ended_supported: bool
+    recipe_measurement_targets_supported: bool
     weighing_sessions: NutriPointsWeighingSessionManager
     runtime_metadata: NutriPointsRuntimeMetadata
 

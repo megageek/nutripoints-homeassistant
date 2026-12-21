@@ -41,6 +41,7 @@ API_CONTRACT_TAG_PATTERN = re.compile(r"stable-rw-v([1-9][0-9]*)$")
 MINIMUM_API_CONTRACT_GENERATION = 1
 IDENTITY_MINIMUM_API_CONTRACT_GENERATION = 5
 WEIGHING_SESSION_ENDED_MINIMUM_API_CONTRACT_GENERATION = 21
+RECIPE_MEASUREMENT_TARGET_MINIMUM_API_CONTRACT_GENERATION = 22
 
 # This is the published-fixture matrix for development tests, not a runtime
 # compatibility ceiling. Keep it until the contract package exposes the matrix
@@ -66,6 +67,7 @@ AUTOMATION_EVENT_NAMES = (
     "meal_food_logged",
     "weigh_in_summary_generated",
     "recipe_batch_label_requested",
+    "recipe_ingredient_measurement_target_requested",
     "recipe_print_requested",
 )
 

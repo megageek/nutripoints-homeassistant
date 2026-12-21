@@ -64,6 +64,18 @@ recipe_batch_label_requested:
         select:
           translation_key: recipe_batch_action
           options: [any, recipe_batch_created, recipe_batch_reprinted]
+recipe_ingredient_measurement_target_requested:
+  fields:
+    entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: nutri_points
+    measurement_type:
+      selector:
+        select:
+          translation_key: measurement_type
+          options: [any, weight, volume]
 recipe_print_requested:
   fields:
     entry_id:

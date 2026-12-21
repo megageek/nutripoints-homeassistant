@@ -275,3 +275,50 @@ async def test_weighing_session_ended_survives_reconnect_replay(hass: HomeAssist
     assert received[-1][1] == ended
     with pytest.raises(NutriPointsWeighingSessionError, match="is cancelled"):
         manager.session(ended["session_id"])
+
+
+async def test_recipe_measurement_target_resumes_after_reconnect(hass: HomeAssistant, monkeypatch) -> None:
+    """A target published while disconnected is delivered unchanged from the saved cursor."""
+    for name in ("MIN_SECONDS", "MAX_SECONDS", "JITTER_SECONDS"):
+        monkeypatch.setattr(f"custom_components.nutri_points.coordinator.stream.SSE_RECONNECT_{name}", 0.0)
+    fixture = files(nutripoints_api_contract).joinpath(
+        "data/generations/stable-rw-v22/home_assistant/sse-events.ndjson"
+    )
+    published = [json.loads(line) for line in fixture.read_text(encoding="utf-8").splitlines()]
+    target = next(event for event in published if event["event"] == "recipe_ingredient_measurement_target_requested")
+    delivered = asyncio.Event()
+    cursors: list[int | None] = []
+
+    class Api:
+        async def async_stream_home_assistant_events(self, *, on_connect=None, on_activity=None, last_event_id=None):
+            cursors.append(last_event_id)
+            await on_connect()
+            if len(cursors) == 1:
+                yield "105", "unknown", {}
+                raise NutriPointsApiError("Nutri Points SSE stream read timed out.")
+            yield target["id"], target["event"], target["data"]
+            delivered.set()
+            await asyncio.Event().wait()
+
+    received: list[tuple[str, dict]] = []
+
+    @callback
+    def record(event_name: str, payload: dict) -> None:
+        received.append((event_name, payload))
+
+    remove = async_dispatcher_connect(hass, automation_event_signal("entry-1"), record)
+    listener = NutriPointsEventStreamListener(
+        api_client=Api(),
+        coordinator=FakeCoordinator(),
+        on_day_status_changed=AsyncMock(),
+        logger=logging.getLogger(__name__),
+        hass=hass,
+        entry_id="entry-1",
+    )
+    listener.start()
+    await asyncio.wait_for(delivered.wait(), timeout=1)
+    await listener.stop()
+    remove()
+
+    assert cursors == [None, 105]
+    assert received == [(target["event"], target["data"])]

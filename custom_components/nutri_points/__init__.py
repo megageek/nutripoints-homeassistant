@@ -21,6 +21,7 @@ from .const import (
     CONF_VERIFY_SSL,
     DOMAIN,
     PLATFORMS,
+    RECIPE_MEASUREMENT_TARGET_MINIMUM_API_CONTRACT_GENERATION,
     WEIGHING_SESSION_ENDED_MINIMUM_API_CONTRACT_GENERATION,
     WEIGHING_SESSIONS_CAPABILITY,
     api_contract_generation,
@@ -84,6 +85,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NutriPointsConfigEntry) 
         identity_guard=identity_guard,
     )
     await coordinator.async_config_entry_first_refresh()
+    automation_events_supported = AUTOMATION_EVENTS_CAPABILITY in runtime.get("capabilities", [])
     weighing_sessions_supported = WEIGHING_SESSIONS_CAPABILITY in runtime.get("capabilities", [])
     contract_generation = api_contract_generation(runtime["api_contract_version"].rpartition(".")[2]) or 0
     weighing_sessions = NutriPointsWeighingSessionManager(hass, entry.entry_id, api_client)
@@ -105,11 +107,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: NutriPointsConfigEntry) 
         api_client=api_client,
         coordinator=coordinator,
         listener=listener,
-        automation_events_supported=AUTOMATION_EVENTS_CAPABILITY in runtime.get("capabilities", []),
+        automation_events_supported=automation_events_supported,
         weighing_sessions_supported=weighing_sessions_supported,
         weighing_session_ended_supported=(
             weighing_sessions_supported
             and contract_generation >= WEIGHING_SESSION_ENDED_MINIMUM_API_CONTRACT_GENERATION
+        ),
+        recipe_measurement_targets_supported=(
+            automation_events_supported
+            and contract_generation >= RECIPE_MEASUREMENT_TARGET_MINIMUM_API_CONTRACT_GENERATION
         ),
         weighing_sessions=weighing_sessions,
         runtime_metadata=runtime,

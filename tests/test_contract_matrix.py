@@ -97,6 +97,17 @@ def test_stable_rw_v21_profile_exposes_weighing_session_ended_events() -> None:
     assert "food_weighing_session_ended" in AUTOMATION_EVENT_NAMES
 
 
+def test_stable_rw_v22_profile_exposes_recipe_measurement_target_events() -> None:
+    """The v22 profile introduces the ingredient target event that the integration handles."""
+    v21_profile = load_json("stable-rw-v21", "home_assistant/profile.json")
+    v22_profile = load_json("stable-rw-v22", "home_assistant/profile.json")
+
+    assert "stable-rw-v22" in SUPPORTED_API_CONTRACT_TAGS
+    assert "recipe_ingredient_measurement_target_requested" not in v21_profile["sse_events"]
+    assert "recipe_ingredient_measurement_target_requested" in v22_profile["sse_events"]
+    assert "recipe_ingredient_measurement_target_requested" in AUTOMATION_EVENT_NAMES
+
+
 @pytest.mark.parametrize(
     "server_uuid",
     [

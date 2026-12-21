@@ -46,6 +46,7 @@ async def test_service_write_uses_loaded_runtime_and_refreshes(hass: HomeAssista
         automation_events_supported=False,
         weighing_sessions_supported=False,
         weighing_session_ended_supported=False,
+        recipe_measurement_targets_supported=False,
         weighing_sessions=AsyncMock(),
         runtime_metadata={},
     )
@@ -85,6 +86,7 @@ async def test_service_requires_entry_id_with_multiple_loaded_entries(
             automation_events_supported=False,
             weighing_sessions_supported=False,
             weighing_session_ended_supported=False,
+            recipe_measurement_targets_supported=False,
             weighing_sessions=AsyncMock(),
             runtime_metadata={},
         )
@@ -139,6 +141,7 @@ async def test_project_weighing_session_returns_local_response(hass: HomeAssista
         automation_events_supported=True,
         weighing_sessions_supported=True,
         weighing_session_ended_supported=True,
+        recipe_measurement_targets_supported=True,
         weighing_sessions=manager,
         runtime_metadata={},
     )

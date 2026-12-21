@@ -20,8 +20,8 @@ When migrating from the component previously bundled in the Nutri Points server 
 
 - Polls the current day, readiness, weight overview, and drink totals.
 - Uses the authenticated Nutri Points SSE stream for immediate refresh triggers.
-- Provides filterable automation triggers for food logs, weigh-in summaries, recipe-batch label requests, and
-  food-weighing session starts and ends.
+- Provides filterable automation triggers for food logs, weigh-in summaries, recipe-batch label requests, recipe
+  ingredient targets, and food-weighing session starts and ends.
 - Persists the last durable event ID per config entry and replays missed events after reconnect. If server retention has elapsed, a Repair identifies the gap before the integration resumes.
 - Falls back to polling automatically while the stream is disconnected.
 - Heartbeats keep an idle stream healthy. After 45 seconds without stream data, the integration reconnects and resumes from its last saved event.
@@ -35,7 +35,7 @@ When migrating from the component previously bundled in the Nutri Points server 
 The integration accepts additive Nutri Points contract generations in the `stable-rw-vN` family from v1 onward.
 Runtime features declare their own minimum generation instead of requiring an integration update for every contract
 bump. Food-weighing sessions require `stable-rw-v7` and the `ha_food_weighing_sessions_v1` capability, and the
-session-ended trigger requires `stable-rw-v21`; older
+session-ended trigger requires `stable-rw-v21`. Recipe ingredient targets require `stable-rw-v22`. Older
 servers continue to provide their existing entities and actions.
 
 One Nutri Points server can be configured per Home Assistant installation. Connection settings can be changed with **Reconfigure**, while polling and threshold settings remain under **Options**. Home Assistant starts **Reconfigure authentication** automatically if the API key expires.

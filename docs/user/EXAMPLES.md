@@ -315,3 +315,39 @@ Add the matching action under `api: actions:` in the ESPHome configuration:
         id(weighing_session_id) = "";
         id(active_weighing_session).publish_state("");
 ```
+
+## Recipe ingredient targets
+
+With a `stable-rw-v22` or newer server, sending an ingredient target from a recipe starts this automation, which
+forwards the target to a scale:
+
+```yaml
+alias: Send recipe ingredient target to kitchen scale
+triggers:
+  - trigger: nutri_points.recipe_ingredient_measurement_target_requested
+    options:
+      entry_id: YOUR_NUTRI_POINTS_CONFIG_ENTRY_ID
+      measurement_type: weight
+conditions:
+  - condition: template
+    value_template: >-
+      {{ utcnow().replace(tzinfo=none) - as_datetime(trigger.occurred_at).replace(tzinfo=none)
+         < timedelta(minutes=2) }}
+actions:
+  - action: esphome.kitchen_scale_set_measurement_target
+    data:
+      recipe: "{{ trigger.recipe.name }}"
+      ingredient: "{{ trigger.ingredient.name }}"
+      value: "{{ trigger.measurement.value }}"
+      unit: "{{ trigger.measurement.unit }}"
+```
+
+The action name and its fields are examples; define a matching action on your device.
+
+- **Choosing a device:** the event does not name a scale. Every matching automation runs, so the device you call in
+  the actions is the one that receives the target. If you have several, add a condition, such as which scale is
+  switched on, so that only one responds.
+- **Weight and volume:** `measurement_type` can be `weight` (grams), `volume` (millilitres), or `any`. Use separate
+  automations to send each type to a different device.
+- **Missed targets:** events missed while Home Assistant was disconnected are delivered when it reconnects. The
+  condition above ignores targets older than two minutes, so that the scale does not show an outdated ingredient.

@@ -39,6 +39,9 @@
     "recipe_batch_label_requested": {
       "trigger": "mdi:label-outline"
     },
+    "recipe_ingredient_measurement_target_requested": {
+      "trigger": "mdi:pot-mix"
+    },
     "weigh_in_summary_generated": {
       "trigger": "mdi:scale-bathroom"
     }

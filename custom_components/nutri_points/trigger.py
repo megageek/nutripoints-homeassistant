@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 CONF_ENTRY_ID = "entry_id"
 CONF_TRIGGER_ACTION = "trigger_action"
 CONF_MEAL_TYPE = "meal_type"
+CONF_MEASUREMENT_TYPE = "measurement_type"
 ANY = "any"
 
 
@@ -32,6 +33,7 @@ class NutriPointsAutomationTrigger(Trigger):
     allowed_actions: tuple[str, ...]
     required_capability = AUTOMATION_EVENTS_CAPABILITY
     supports_meal_type = True
+    supports_measurement_type = False
 
     @classmethod
     def _is_supported(cls, runtime_data: NutriPointsRuntimeData) -> bool:
@@ -47,6 +49,8 @@ class NutriPointsAutomationTrigger(Trigger):
             options_schema[vol.Optional(CONF_MEAL_TYPE, default=ANY)] = vol.In(
                 (ANY, "breakfast", "lunch", "dinner", "snack")
             )
+        if cls.supports_measurement_type:
+            options_schema[vol.Optional(CONF_MEASUREMENT_TYPE, default=ANY)] = vol.In((ANY, "weight", "volume"))
         if cls.allowed_actions:
             options_schema[vol.Optional(CONF_TRIGGER_ACTION, default=ANY)] = vol.In((ANY, *cls.allowed_actions))
         schema = vol.Schema({vol.Required(CONF_OPTIONS): options_schema})
@@ -68,6 +72,7 @@ class NutriPointsAutomationTrigger(Trigger):
         self._entry_id = str(options[CONF_ENTRY_ID])
         self._trigger_action = str(options.get(CONF_TRIGGER_ACTION, ANY))
         self._meal_type = str(options.get(CONF_MEAL_TYPE, ANY))
+        self._measurement_type = str(options.get(CONF_MEASUREMENT_TYPE, ANY))
 
     async def async_attach_runner(
         self,
@@ -84,6 +89,13 @@ class NutriPointsAutomationTrigger(Trigger):
                 return
             if self._meal_type != ANY and payload.get(CONF_MEAL_TYPE) != self._meal_type:
                 return
+            if self._measurement_type != ANY:
+                measurement = payload.get("measurement")
+                if (
+                    not isinstance(measurement, dict)
+                    or measurement.get(CONF_MEASUREMENT_TYPE) != self._measurement_type
+                ):
+                    return
             run_action(payload, f"Nutri Points {event_name}")
 
         return async_dispatcher_connect(self._hass, automation_event_signal(self._entry_id), handle_event)
@@ -115,6 +127,17 @@ class RecipePrintRequestedTrigger(NutriPointsAutomationTrigger):
     allowed_actions = ()
 
 
+class RecipeIngredientMeasurementTargetTrigger(NutriPointsAutomationTrigger):
+    event_name = "recipe_ingredient_measurement_target_requested"
+    allowed_actions = ()
+    supports_meal_type = False
+    supports_measurement_type = True
+
+    @classmethod
+    def _is_supported(cls, runtime_data: NutriPointsRuntimeData) -> bool:
+        return runtime_data.recipe_measurement_targets_supported
+
+
 class FoodWeighingSessionStartedTrigger(NutriPointsAutomationTrigger):
     event_name = "food_weighing_session_started"
     allowed_actions = ()
@@ -138,6 +161,7 @@ TRIGGERS: dict[str, type[Trigger]] = {
     "food_weighing_session_ended": FoodWeighingSessionEndedTrigger,
     "weigh_in_summary_generated": WeighInSummaryTrigger,
     "recipe_batch_label_requested": RecipeBatchLabelTrigger,
+    "recipe_ingredient_measurement_target_requested": RecipeIngredientMeasurementTargetTrigger,
     "recipe_print_requested": RecipePrintRequestedTrigger,
 }
 

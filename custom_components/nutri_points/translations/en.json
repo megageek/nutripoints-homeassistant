@@ -108,6 +108,13 @@
         "snack": "Snack"
       }
     },
+    "measurement_type": {
+      "options": {
+        "any": "Any measurement type",
+        "volume": "Volume",
+        "weight": "Weight"
+      }
+    },
     "recipe_batch_action": {
       "options": {
         "any": "Any label action",
@@ -177,6 +184,20 @@
         "trigger_action": {
           "name": "Label action",
           "description": "The kind of recipe batch label action to monitor, or any label action."
+        }
+      }
+    },
+    "recipe_ingredient_measurement_target_requested": {
+      "name": "Recipe ingredient target requested",
+      "description": "Triggers when a target amount for a recipe ingredient is sent from Nutri Points.",
+      "fields": {
+        "entry_id": {
+          "name": "Nutri Points server",
+          "description": "The Nutri Points server whose ingredient targets should trigger the automation."
+        },
+        "measurement_type": {
+          "name": "Measurement type",
+          "description": "The kind of target to monitor, or any measurement type."
         }
       }
     },
