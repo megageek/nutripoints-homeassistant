@@ -166,8 +166,6 @@ def check_identifiers(path: Path, report: Report) -> None:
 def check_links(path: Path, report: Report) -> None:
     """Verify that every relative markdown link resolves to an existing file."""
     for target in LINK_PATTERN.findall(path.read_text()):
-        if _is_initialized_integration() and target.startswith("blueprint-skill-maintenance/"):
-            continue
         resolved = (path.parent / target.split("#", 1)[0]).resolve()
         if not resolved.exists():
             report.error(f"{path} links to a missing file: {target}")
@@ -311,22 +309,9 @@ def _pointer_files() -> list[Path]:
 
 def _required_catalogue_files() -> tuple[Path, ...]:
     """Return catalogues that can receive the same update as synchronized skills."""
-    if not _is_initialized_integration():
+    if Path("initialize.sh").is_file():
         return (SKILLS_CATALOGUE, AGENTS_CATALOGUE)
     return (SKILLS_CATALOGUE,)
-
-
-def _is_initialized_integration() -> bool:
-    """Return whether this repository is an initialized integration."""
-    if not ROLE_FILE.is_file():
-        return not Path("initialize.sh").is_file()
-
-    text = ROLE_FILE.read_text()
-    try:
-        role = text.split(ROLE_MARKER_START, 1)[1].split(ROLE_MARKER_END, 1)[0]
-    except IndexError:
-        return not Path("initialize.sh").is_file()
-    return "initialized" in role.lower() or not Path("initialize.sh").is_file()
 
 
 def check_pointer_links() -> list[Report]:
@@ -383,6 +368,29 @@ def check_catalogue(skill_dirs: list[Path]) -> list[Report]:
     return reports
 
 
+def check_project_instructions_routed() -> list[Report]:
+    """
+    Verify that AGENTS.md names every instructions file the project wrote itself.
+
+    Codex and OpenCode load no instructions file on their own; the routing table in
+    AGENTS.md is the only way they find one. The shipped blueprint.* files are listed there
+    already, so only the project's own files are checked.
+    """
+    if not AGENTS_CATALOGUE.is_file():
+        return []
+    rows = [line for line in AGENTS_CATALOGUE.read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+    reports: list[Report] = []
+    for path in sorted(INSTRUCTIONS_DIR.glob("*.instructions.md")):
+        if path.name.startswith("blueprint."):
+            continue
+        report = Report(skill=str(path))
+        name = path.name.removesuffix(".instructions.md")
+        if not any(f"`{name}`" in row for row in rows):
+            report.error(f"{AGENTS_CATALOGUE} does not name {name} — Codex and OpenCode find it only there")
+        reports.append(report)
+    return reports
+
+
 def main() -> int:
     """Validate every skill and print a summary."""
     if not SKILLS_DIR.is_dir():
@@ -390,15 +398,13 @@ def main() -> int:
         return 0
 
     skill_dirs = sorted(d for d in SKILLS_DIR.iterdir() if d.is_dir() and not d.name.startswith("."))
-    if _is_initialized_integration():
-        skill_dirs = [d for d in skill_dirs if d.name != "blueprint-skill-maintenance"]
     if not skill_dirs:
         print(f"No skills found in {SKILLS_DIR}/.")
         return 0
 
     reports = [check_skill(d) for d in skill_dirs]
     instruction_reports = check_instruction_paths()
-    pointer_reports = [*check_pointer_links(), *check_catalogue(skill_dirs)]
+    pointer_reports = [*check_pointer_links(), *check_catalogue(skill_dirs), *check_project_instructions_routed()]
     marker_reports = [*check_blueprint_only_markers(), check_repo_role_markers()]
 
     for report in reports:

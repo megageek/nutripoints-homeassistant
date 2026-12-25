@@ -29,16 +29,11 @@ cd "$SCRIPT_DIR/.."
 source "$SCRIPT_DIR/.lib/output.sh"
 # shellcheck source=script/.lib/integration.sh
 source "$SCRIPT_DIR/.lib/integration.sh"
+# shellcheck source=script/.lib/ha_envs.sh
+source "$SCRIPT_DIR/.lib/ha_envs.sh"
 
 activate_venv
-
-cleanup() {
-    local exit_status=$?
-    trap - EXIT
-    "$SCRIPT_DIR/clean" --minimal || true
-    exit "$exit_status"
-}
-trap cleanup EXIT
+ha_envs_notice
 
 # Parse coverage flags
 COVERAGE_ARGS=()
@@ -91,3 +86,8 @@ if [[ ${#COVERAGE_ARGS[@]} -gt 0 ]] && [[ " ${COVERAGE_ARGS[*]} " =~ " --cov-rep
     echo ""
     log_success "Coverage report generated in htmlcov/index.html"
 fi
+
+# Clean up any accidental package installation from pytest/test dependencies
+# This prevents Home Assistant from loading the installed version instead of
+# the development version from custom_components/
+"$SCRIPT_DIR/clean" --minimal
